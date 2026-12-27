@@ -1,138 +1,190 @@
-// THE LAST EXIT - MINI
-// Your mouse is a flashlight. Find 5 hidden ghosts before time runs out!
-// Click a ghost = jump scare. Click on nothing = lose 2 seconds.
+// THE LAST EXIT - catch 5 ghosts in the dark before 40 seconds end
+#include "raylib.h"   // pictures, mouse, keyboard and sound
+#include <cmath>      // sinf(), for the heartbeat effect
+#include <ctime>      // time(), for new random numbers each run
 
-#include "raylib.h"
-#include <ctime>
-#include <cmath>
+// ===== THINGS THE GAME REMEMBERS =====
+float gx[5], gy[5];          // position of each ghost (middle of the ghost)
+float dx[5];                 // side movement of each ghost
+bool found[5];               // true when that ghost is caught
+Texture2D room, pic[5];      // background and 5 ghost pictures
+Sound scream, hum;           // scream and low horror hum (no instruments)
+int score, lives, scare;     // ghosts caught, lives left, jump scare timer
+int last;                    // which ghost jumps at the screen
+float timeLeft;              // seconds remaining
+bool started = false;        // false = we are on the title screen
 
-const int   GHOSTS = 5;        // how many ghosts to find
-const float SCALE  = 0.19f;    // ghost picture size (bigger = easier)
-
-Texture2D ghost;
-Sound scream;
-int   gx[GHOSTS], gy[GHOSTS];  // where each ghost hides
-bool  found[GHOSTS];           // has each ghost been caught?
-int   foundCount, scare, flicker;
-float timeLeft;
-
-// The box around ghost number i (used for clicking)
-Rectangle Box(int i)
+// ===== HIDE ONE GHOST =====
+// The screen is split into 5 columns. Ghost i hides only in column i,
+// so two ghosts can never sit on top of each other.
+void Hide(int i)
 {
-    float w = ghost.width * SCALE, h = ghost.height * SCALE;
-    return Rectangle{gx[i] - w / 2, gy[i] - h / 2, w, h};
+    gx[i] = 80 + i * 230 + GetRandomValue(0, 80);   // random x inside its column
+    gy[i] = GetRandomValue(140, 400);               // random height
+    dx[i] = 0.15f;                                  // very slow sway
 }
 
-// Hide the ghosts in new random places
+// ===== START A NEW ROUND =====
 void NewGame()
 {
-    for (int i = 0; i < GHOSTS; i++)
+    for (int i = 0; i < 5; i++)      // do this for all 5 ghosts
     {
-        gx[i] = GetRandomValue(60, 740);
-        gy[i] = GetRandomValue(120, 440);
-        found[i] = false;
+        found[i] = false;            // not caught yet
+        Hide(i);                     // give it a hiding place
     }
-    foundCount = 0;
-    timeLeft = 40;
+    score = 0;
+    lives = 3;
     scare = 0;
+    timeLeft = 40;
+    started = true;                  // leave the title screen
 }
 
+// ===== DRAW ONE GHOST =====
+// x, y = middle of the picture, height = size, visible = 0 (hidden) to 1 (solid)
+void DrawGhost(int i, float x, float y, float height, float visible)
+{
+    float size = height / pic[i].height;                           // shrink or grow
+    Vector2 corner = {x - pic[i].width * size / 2, y - height / 2};   // top left corner
+    DrawTextureEx(pic[i], corner, 0, size, Fade(WHITE, visible));
+}
+
+// ===== JUMP SCARE =====
+void JumpScare(int i)
+{
+    last = i;              // remember which ghost
+    scare = 50;            // show it for 50 frames (less than 1 second)
+    PlaySound(scream);
+}
+
+// ===== GAME LOGIC (runs 60 times every second) =====
+void Update(Vector2 mouse)
+{
+    timeLeft -= GetFrameTime();                               // countdown
+    bool click = IsMouseButtonPressed(MOUSE_LEFT_BUTTON);     // was the button just pressed?
+    bool hit = false;                                         // did we catch something?
+
+    for (int i = 0; i < 5; i++)
+    {
+        if (found[i]) continue;                               // skip caught ghosts
+
+        // LOGIC: ghosts fear light. They move only when the light is away.
+        if (!CheckCollisionPointCircle(mouse, {gx[i], gy[i]}, 120))
+        {
+            gx[i] += dx[i];                                   // sway sideways
+            gy[i] += 0.08f;                                   // creep slowly towards you
+        }
+        float left = 80 + i * 230;                            // where its column starts
+        if (gx[i] < left || gx[i] > left + 80) dx[i] = -dx[i];   // turn back at column edges
+
+        // LOGIC: a ghost that creeps too low has reached you
+        if (gy[i] > 540)
+        {
+            lives--;
+            JumpScare(i);
+            Hide(i);
+        }
+
+        // LOGIC: click inside the ghost's box (45 wide, 90 tall) to catch it
+        if (click && CheckCollisionPointRec(mouse, {gx[i] - 22, gy[i] - 45, 45, 90}))
+        {
+            found[i] = true;
+            hit = true;
+            score++;
+            JumpScare(i);
+        }
+    }
+
+    if (click && !hit) timeLeft -= 2;                         // PENALTY for a wrong click
+}
+
+// ===== DRAW EVERYTHING =====
+void Draw(Vector2 mouse, bool playing)
+{
+    DrawTexture(room, 0, 0, WHITE);                           // the dungeon
+
+    if (started)
+    {
+        for (int i = 0; i < 5; i++)                           // hidden ghosts are faint shadows
+            if (!found[i]) DrawGhost(i, gx[i], gy[i], 90, 0.6f);
+
+        // FLASHLIGHT: 5 rings, each darker than the last, then darkness all around
+        float dark = 0.97f;
+        if (GetRandomValue(1, 90) == 1) dark = 1;             // sudden flicker
+        for (int i = 0; i < 5; i++)
+            DrawRing(mouse, 90 + i * 16, 106 + i * 16, 0, 360, 60, Fade(BLACK, dark * (i + 1) / 6));
+        DrawRing(mouse, 170, 2000, 0, 360, 90, Fade(BLACK, dark));
+
+        bool danger = false;
+        for (int i = 0; i < 5; i++)
+        {
+            if (found[i]) DrawGhost(i, gx[i], gy[i], 90, 1);  // caught ghosts stay visible
+            else if (gy[i] > 470 || CheckCollisionPointCircle(mouse, {gx[i], gy[i]}, 180)) danger = true;
+        }
+
+        // HEARTBEAT: red border pulses when a ghost is close, faster in the last 10 seconds
+        float speed = timeLeft < 10 ? 12 : 4;
+        if (danger) DrawRectangleLinesEx({0, 0, 1152, 648}, 20, Fade(RED, 0.2f + 0.15f * sinf(GetTime() * speed)));
+
+        DrawText(TextFormat("Ghosts %d/5", score), 40, 30, 30, RAYWHITE);
+        DrawText(TextFormat("Time %.0f", timeLeft > 0 ? timeLeft : 0), 510, 30, 36, timeLeft < 10 ? RED : RAYWHITE);
+        for (int i = 0; i < lives; i++) DrawCircle(1020 + i * 40, 46, 12, RED);   // lives
+    }
+
+    if (scare > 0)                                            // JUMP SCARE: huge shaking ghost
+    {
+        DrawRectangle(0, 0, 1152, 648, Fade(BLACK, 0.85f));
+        DrawRectangle(0, 0, 1152, 648, Fade(RED, 0.25f));
+        DrawGhost(last, 576 + GetRandomValue(-12, 12), 340, 660, 1);
+    }
+    else if (!playing)                                        // TITLE, WIN or LOSE screen
+    {
+        bool won = started && score == 5;
+        DrawRectangle(0, 0, 1152, 648, Fade(BLACK, 0.55f));
+        if (!won) DrawGhost(4, 920, 350, 560, 0.55f);         // a ghost watching you
+
+        const char* title = "THE LAST EXIT";
+        if (started) title = won ? "YOU ESCAPED!" : "THEY GOT YOU...";
+        DrawText(title, 90, 170, 76, won ? GOLD : RED);
+        DrawText("Something is hiding in the dark.", 90, 290, 30, RAYWHITE);
+        DrawText("Catch 5 ghosts in 40 seconds.", 90, 340, 26, LIGHTGRAY);
+        DrawText("They freeze in your light. Wrong click: -2 sec.", 90, 378, 26, LIGHTGRAY);
+        DrawText("Press ENTER", 90, 460, 36, GOLD);
+    }
+}
+
+// ===== THE PROGRAM STARTS HERE =====
 int main()
 {
-    InitWindow(800, 500, "The Last Exit - Mini");
-    InitAudioDevice();
-    SetTargetFPS(60);
-    SetRandomSeed((unsigned int)time(NULL));
-    HideCursor();
+    InitWindow(1152, 648, "The Last Exit");       // open the window
+    InitAudioDevice();                            // turn sound on
+    SetTargetFPS(60);                             // 60 frames per second
+    SetRandomSeed(time(NULL));                    // different hiding places each run
+    HideCursor();                                 // the flashlight replaces the arrow
 
-    ghost = LoadTexture("assets/ghost1.png");
+    room = LoadTexture("assets/dungeon.png");     // load pictures and sounds
+    for (int i = 0; i < 5; i++) pic[i] = LoadTexture(TextFormat("assets/ghost%d.png", i + 1));
     scream = LoadSound("assets/scream.wav");
-    if (ghost.id == 0) { TraceLog(LOG_ERROR, "Run the game from INSIDE its folder!"); return 1; }
-    NewGame();
+    hum = LoadSound("assets/drone.wav");
 
-    while (!WindowShouldClose())
+    while (!WindowShouldClose())                  // THE GAME LOOP
     {
+        if (!IsSoundPlaying(hum)) PlaySound(hum); // repeat the hum
         Vector2 mouse = GetMousePosition();
-        bool playing = (foundCount < GHOSTS && timeLeft > 0);
-        float nearest = 9999;                       // distance to the closest hidden ghost
+        bool playing = started && score < 5 && lives > 0 && timeLeft > 0;
 
-        // ---------- UPDATE ----------
-        if (playing)
-        {
-            timeLeft -= GetFrameTime();
-            if (scare > 0) scare--;
-            if (GetRandomValue(1, 200) == 1) flicker = 6;   // light flickers
-            if (flicker > 0) flicker--;
-
-            bool hit = false;
-            for (int i = 0; i < GHOSTS; i++)
-            {
-                if (found[i]) continue;
-                float d = sqrtf(powf(mouse.x - gx[i], 2) + powf(mouse.y - gy[i], 2));
-                if (d < nearest) nearest = d;
-
-                if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && scare == 0 && CheckCollisionPointRec(mouse, Box(i)))
-                {
-                    found[i] = true;
-                    foundCount++;
-                    scare = 40;                      // JUMP SCARE!
-                    PlaySound(scream);
-                    hit = true;
-                }
-            }
-            if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && !hit && scare == 0) timeLeft -= 2;
-        }
+        if (scare > 0) scare--;                   // game pauses during a jump scare
+        else if (playing) Update(mouse);
         else if (IsKeyPressed(KEY_ENTER)) NewGame();
 
-        // ---------- DRAW ----------
         BeginDrawing();
-        ClearBackground(Color{60, 40, 35, 255});                 // wall
-        DrawRectangle(0, 330, 800, 170, Color{35, 22, 18, 255}); // floor
-        DrawRectangle(320, 50, 130, 110, Color{20, 10, 30, 255});// window
-        DrawCircle(370, 90, 20, MAROON);                         // red moon
-        DrawCircle(600, 300, 5 + sinf((float)GetTime() * 12), ORANGE); // candle flame
-
-        for (int i = 0; i < GHOSTS; i++)                         // hidden ghosts (almost invisible)
-            if (!found[i])
-                DrawTextureEx(ghost, Vector2{Box(i).x, Box(i).y}, 0, SCALE, Fade(WHITE, 0.15f));
-
-        float dark = (flicker > 0) ? 0.99f : 0.92f;              // darkness with a hole at the mouse
-        DrawRing(mouse, 100, 150, 0, 360, 40, Fade(BLACK, 0.5f));
-        DrawRing(mouse, 150, 1500, 0, 360, 60, Fade(BLACK, dark));
-
-        for (int i = 0; i < GHOSTS; i++)                         // caught ghosts glow
-            if (found[i])
-                DrawTextureEx(ghost, Vector2{Box(i).x, Box(i).y}, 0, SCALE, WHITE);
-
-        if (nearest < 120)                                       // heartbeat: red pulsing border
-        {
-            float pulse = (sinf((float)GetTime() * 9) + 1) / 2;
-            DrawRectangleLinesEx(Rectangle{0, 0, 800, 500}, 30, Fade(RED, 0.1f + 0.3f * pulse));
-        }
-
-        DrawText(TextFormat("Ghosts: %d/%d     Time: %d", foundCount, GHOSTS, (int)timeLeft), 20, 10, 25, WHITE);
-        DrawCircle((int)mouse.x, (int)mouse.y, 3, WHITE);        // mouse dot
-
-        if (scare > 0)                                           // jump scare picture
-        {
-            DrawRectangle(0, 0, 800, 500, Fade(BLACK, 0.8f));
-            DrawTextureEx(ghost, Vector2{250.0f + GetRandomValue(-10, 10), 15.0f + GetRandomValue(-10, 10)}, 0, 0.9f, WHITE);
-        }
-        if (foundCount == GHOSTS)
-        {
-            DrawRectangle(0, 0, 800, 500, Fade(BLACK, 0.85f));
-            DrawText("YOU ESCAPED!  Press ENTER", 150, 220, 40, GOLD);
-        }
-        else if (timeLeft <= 0)
-        {
-            DrawRectangle(0, 0, 800, 500, Fade(BLACK, 0.85f));
-            DrawText("THEY GOT YOU...  Press ENTER", 120, 220, 40, RED);
-        }
+        Draw(mouse, playing);
         EndDrawing();
     }
 
-    UnloadTexture(ghost);
+    for (int i = 0; i < 5; i++) UnloadTexture(pic[i]);   // free memory
+    UnloadTexture(room);
     UnloadSound(scream);
+    UnloadSound(hum);
     CloseAudioDevice();
     CloseWindow();
     return 0;
